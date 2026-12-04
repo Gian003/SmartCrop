@@ -1,121 +1,191 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 
-void main() {
-  runApp(const MyApp());
-}
+import 'classifier.dart';
+import 'labels.dart';
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key});
+void main() => runApp(const SmartCropApp());
 
-  // This widget is the root of your application.
+class SmartCropApp extends StatelessWidget {
+  const SmartCropApp({super.key});
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Flutter Demo',
+      title: 'SmartCrop',
+      debugShowCheckedModeBanner: false, // hides the DEBUG ribbon
       theme: ThemeData(
-        // This is the theme of your application.
-        //
-        // TRY THIS: Try running your application with "flutter run". You'll see
-        // the application has a purple toolbar. Then, without quitting the app,
-        // try changing the seedColor in the colorScheme below to Colors.green
-        // and then invoke "hot reload" (save your changes or press the "hot
-        // reload" button in a Flutter-supported IDE, or press "r" if you used
-        // the command line to start the app).
-        //
-        // Notice that the counter didn't reset back to zero; the application
-        // state is not lost during the reload. To reset the state, use hot
-        // restart instead.
-        //
-        // This works for code too, not just values: Most code changes can be
-        // tested with just a hot reload.
-        colorScheme: .fromSeed(seedColor: Colors.deepPurple),
+        colorSchemeSeed: Colors.green,
+        scaffoldBackgroundColor: const Color(0xFFF4F8F1),
       ),
-      home: const MyHomePage(title: 'Flutter Demo Home Page'),
+      home: const HomePage(),
     );
   }
 }
 
-class MyHomePage extends StatefulWidget {
-  const MyHomePage({super.key, required this.title});
-
-  // This widget is the home page of your application. It is stateful, meaning
-  // that it has a State object (defined below) that contains fields that affect
-  // how it looks.
-
-  // This class is the configuration for the state. It holds the values (in this
-  // case the title) provided by the parent (in this case the App widget) and
-  // used by the build method of the State. Fields in a Widget subclass are
-  // always marked "final".
-
-  final String title;
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
 
   @override
-  State<MyHomePage> createState() => _MyHomePageState();
+  State<HomePage> createState() => _HomePageState();
 }
 
-class _MyHomePageState extends State<MyHomePage> {
-  int _counter = 0;
+class _HomePageState extends State<HomePage> {
+  late final Future<Classifier> classifier = Classifier.load();
 
-  void _incrementCounter() {
-    setState(() {
-      // This call to setState tells the Flutter framework that something has
-      // changed in this State, which causes it to rerun the build method below
-      // so that the display can reflect the updated values. If we changed
-      // _counter without calling setState(), then the build method would not be
-      // called again, and so nothing would appear to happen.
-      _counter++;
-    });
+  Uint8List? photo;
+  Prediction? result;
+  String? error;
+  bool busy = false;
+
+  Future<void> scan(ImageSource source) async {
+    try {
+      final file = await ImagePicker().pickImage(
+        source: source,
+        maxWidth: 1024,
+      );
+      if (file == null) return; // the user cancelled
+
+      final bytes = await file.readAsBytes();
+      setState(() {
+        photo = bytes;
+        result = null;
+        error = null;
+        busy = true;
+      });
+
+      final prediction = await (await classifier).classify(bytes);
+      setState(() => result = prediction);
+    } catch (e) {
+      setState(() => error = 'Something went wrong: $e');
+    } finally {
+      setState(() => busy = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    // This method is rerun every time setState is called, for instance as done
-    // by the _incrementCounter method above.
-    //
-    // The Flutter framework has been optimized to make rerunning build methods
-    // fast, so that you can just rebuild anything that needs updating rather
-    // than having to individually change instances of widgets.
     return Scaffold(
       appBar: AppBar(
-        // TRY THIS: Try changing the color here to a specific color (to
-        // Colors.amber, perhaps?) and trigger a hot reload to see the AppBar
-        // change color while the other colors stay the same.
-        backgroundColor: Theme.of(context).colorScheme.inversePrimary,
-        // Here we take the value from the MyHomePage object that was created by
-        // the App.build method, and use it to set our appbar title.
-        title: Text(widget.title),
+        title: const Text('SmartCrop'),
+        centerTitle: true,
+        backgroundColor: Colors.green.shade800,
+        foregroundColor: Colors.white,
       ),
-      body: Center(
-        // Center is a layout widget. It takes a single child and positions it
-        // in the middle of the parent.
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          PhotoBox(photo),
+          const SizedBox(height: 20),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(padding: const EdgeInsets.all(16)),
+            onPressed: busy ? null : () => scan(ImageSource.camera),
+            icon: const Icon(Icons.camera_alt),
+            label: const Text('Take photo'),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(padding: const EdgeInsets.all(16)),
+            onPressed: busy ? null : () => scan(ImageSource.gallery),
+            icon: const Icon(Icons.photo_library),
+            label: const Text('Choose from gallery'),
+          ),
+          const SizedBox(height: 20),
+          if (busy) const Center(child: CircularProgressIndicator()),
+          if (error != null) Text(error!),
+          if (result != null) ResultCard(result!),
+        ],
+      ),
+    );
+  }
+}
+
+// Shows the leaf photo, or a hint before the first scan.
+class PhotoBox extends StatelessWidget {
+  const PhotoBox(this.photo, {super.key});
+
+  final Uint8List? photo;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        height: 280,
+        color: Colors.green.shade100,
+        child: photo != null
+            ? Image.memory(photo!, fit: BoxFit.cover)
+            : Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.eco, size: 80, color: Colors.green.shade700),
+                  const SizedBox(height: 12),
+                  const Text('Take a clear photo of one leaf'),
+                ],
+              ),
+      ),
+    );
+  }
+}
+
+class ResultCard extends StatelessWidget {
+  const ResultCard(this.result, {super.key});
+
+  final Prediction result;
+
+  @override
+  Widget build(BuildContext context) {
+    // 'Tomato - Late blight' becomes ['Tomato', 'Late blight']
+    final [crop, disease] = result.label.split(' - ');
+    final percent = (result.confidence * 100).toStringAsFixed(1);
+    final healthy = disease == 'Healthy';
+    final color = healthy ? Colors.green.shade700 : Colors.deepOrange.shade700;
+
+    return Card(
+      color: Colors.white,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
         child: Column(
-          // Column is also a layout widget. It takes a list of children and
-          // arranges them vertically. By default, it sizes itself to fit its
-          // children horizontally, and tries to be as tall as its parent.
-          //
-          // Column has various properties to control how it sizes itself and
-          // how it positions its children. Here we use mainAxisAlignment to
-          // center the children vertically; the main axis here is the vertical
-          // axis because Columns are vertical (the cross axis would be
-          // horizontal).
-          //
-          // TRY THIS: Invoke "debug painting" (choose the "Toggle Debug Paint"
-          // action in the IDE, or press "p" in the console), to see the
-          // wireframe for each widget.
-          mainAxisAlignment: .center,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('You have pushed the button this many times:'),
-            Text(
-              '$_counter',
-              style: Theme.of(context).textTheme.headlineMedium,
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                healthy ? Icons.check_circle : Icons.warning_rounded,
+                color: color,
+                size: 40,
+              ),
+              title: Text(
+                disease,
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold,
+                  color: color,
+                ),
+              ),
+              subtitle: Text(crop),
             ),
+            const SizedBox(height: 8),
+            LinearProgressIndicator(
+              value: result.confidence,
+              color: color,
+              minHeight: 8,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            const SizedBox(height: 8),
+            Text('Confidence: $percent%'),
+            if (result.confidence < 0.6)
+              const Text('Not sure. Try a closer, brighter photo.'),
+            const Divider(height: 32),
+            const Text(
+              'What to do',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 4),
+            Text(advice[disease] ?? 'No advice available.'),
           ],
         ),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _incrementCounter,
-        tooltip: 'Increment',
-        child: const Icon(Icons.add),
       ),
     );
   }
